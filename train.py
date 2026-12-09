@@ -250,6 +250,8 @@ def save_checkpoint(step):
 
         "stoi": stoi,
         "itos": itos,
+
+        "evaluation_history": evaluation_history,
     }
 
     checkpoint_filename = (
@@ -643,6 +645,8 @@ optimizer = torch.optim.AdamW(
 
 start_step = 0
 
+evaluation_history = {}
+
 if args.resume is not None:
 
     print()
@@ -725,6 +729,12 @@ if args.resume is not None:
             "is not guaranteed."
         )
 
+    if "evaluation_history" in checkpoint:
+        evaluation_history = {
+            int(step): values
+            for step, values in checkpoint["evaluation_history"].items()
+        }
+
     if start_step > max_steps:
 
         raise RuntimeError(
@@ -805,6 +815,21 @@ def estimate_loss():
         )
 
 
+def record_evaluation(step):
+    """Evaluate once per step and retain results for SQL/checkpoints."""
+    step = int(step)
+    if step in evaluation_history:
+        return evaluation_history[step]
+
+    losses = estimate_loss()
+    evaluation_history[step] = {
+        "training_loss": losses["train"],
+        "validation_loss": losses["val"],
+        "learning_rate": optimizer.param_groups[0]["lr"],
+    }
+    return evaluation_history[step]
+
+
 # ---------------------------------------------------------
 # Training summary
 # ---------------------------------------------------------
@@ -878,18 +903,18 @@ for step in range(
     max_steps
 ):
 
-    if step % eval_interval == 0:
+    if step % eval_interval == 0 and step not in evaluation_history:
 
-        losses = estimate_loss()
+        losses = record_evaluation(step)
 
         if step == start_step:
 
             print(
                 f"step {step:5d} | "
                 f"train "
-                f"{losses['train']:.4f} | "
+                f"{losses['training_loss']:.4f} | "
                 f"val "
-                f"{losses['val']:.4f}"
+                f"{losses['validation_loss']:.4f}"
             )
 
         else:
@@ -907,9 +932,9 @@ for step in range(
             print(
                 f"step {step:5d} | "
                 f"train "
-                f"{losses['train']:.4f} | "
+                f"{losses['training_loss']:.4f} | "
                 f"val "
-                f"{losses['val']:.4f} | "
+                f"{losses['validation_loss']:.4f} | "
                 f"last "
                 f"{steps_in_interval}: "
                 f"{interval_seconds:.2f}s"
@@ -964,7 +989,7 @@ for step in range(
 # Final evaluation
 # ---------------------------------------------------------
 
-losses = estimate_loss()
+losses = record_evaluation(max_steps)
 
 wall_seconds = (
     time.perf_counter()
@@ -972,11 +997,11 @@ wall_seconds = (
 )
 
 final_train_loss = (
-    losses["train"]
+    losses["training_loss"]
 )
 
 final_val_loss = (
-    losses["val"]
+    losses["validation_loss"]
 )
 
 print()
@@ -1102,6 +1127,14 @@ dataset_notes = (
     f"train_tokens={metadata.get('train_tokens', '')}; val_tokens={metadata.get('val_tokens', '')}"
 )
 
+evaluation_sql = "\n".join(
+    f"INSERT INTO run_evaluations (run_id, step, training_loss, validation_loss, learning_rate) "
+    f"SELECT run_id, {step}, {values['training_loss']:.8f}, {values['validation_loss']:.8f}, {values['learning_rate']:.10f} "
+    f"FROM benchmark_runs WHERE upload_id = {sql_string(upload_id)} "
+    f"ON DUPLICATE KEY UPDATE training_loss=VALUES(training_loss), validation_loss=VALUES(validation_loss), learning_rate=VALUES(learning_rate);"
+    for step, values in sorted(evaluation_history.items())
+)
+
 sql = f"""USE tiny_llm_benchmarks;
 START TRANSACTION;
 
@@ -1189,6 +1222,8 @@ VALUES (
 )
 ON DUPLICATE KEY UPDATE run_id = LAST_INSERT_ID(run_id);
 
+{evaluation_sql}
+
 COMMIT;
 """
 
@@ -1244,6 +1279,10 @@ if args.upload:
         "train_loss": final_train_loss,
         "validation_loss": final_val_loss,
         "real_seconds": wall_seconds,
+        "evaluations": [
+            {"step": step, **values}
+            for step, values in sorted(evaluation_history.items())
+        ],
     }
 
     try:

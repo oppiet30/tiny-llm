@@ -46,7 +46,21 @@ def upload_benchmark(record, config_path=CONFIG_PATH, db_host_override=None):
             cursor.execute("SELECT run_id FROM benchmark_runs WHERE upload_id = %s LIMIT 1", (record["upload_id"],))
             previous = cursor.fetchone()
             if previous:
-                return ("already_present", previous[0])
+                run_id = previous[0]
+                for evaluation in record.get("evaluations", []):
+                    cursor.execute(
+                        "INSERT INTO run_evaluations "
+                        "(run_id,step,training_loss,validation_loss,learning_rate) "
+                        "VALUES (%s,%s,%s,%s,%s) "
+                        "ON DUPLICATE KEY UPDATE "
+                        "training_loss=VALUES(training_loss), "
+                        "validation_loss=VALUES(validation_loss), "
+                        "learning_rate=VALUES(learning_rate)",
+                        (run_id, evaluation["step"], evaluation["training_loss"],
+                         evaluation["validation_loss"], evaluation["learning_rate"]),
+                    )
+                connection.commit()
+                return ("already_present", run_id)
 
             cursor.execute(
                 "INSERT INTO machines (hostname,cpu_model,cpu_cores,cpu_threads,ram_mb,operating_system) "
@@ -92,6 +106,18 @@ def upload_benchmark(record, config_path=CONFIG_PATH, db_host_override=None):
                  record["validation_loss"],record["real_seconds"],record["notes"]),
             )
             run_id = cursor.lastrowid
+            for evaluation in record.get("evaluations", []):
+                cursor.execute(
+                    "INSERT INTO run_evaluations "
+                    "(run_id,step,training_loss,validation_loss,learning_rate) "
+                    "VALUES (%s,%s,%s,%s,%s) "
+                    "ON DUPLICATE KEY UPDATE "
+                    "training_loss=VALUES(training_loss), "
+                    "validation_loss=VALUES(validation_loss), "
+                    "learning_rate=VALUES(learning_rate)",
+                    (run_id, evaluation["step"], evaluation["training_loss"],
+                     evaluation["validation_loss"], evaluation["learning_rate"]),
+                )
         connection.commit()
         return ("inserted", run_id)
     except Exception:
