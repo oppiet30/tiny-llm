@@ -48,6 +48,8 @@ def upload_benchmark(record, config_path=CONFIG_PATH, db_host_override=None):
             if previous:
                 run_id = previous[0]
                 for evaluation in record.get("evaluations", []):
+                    if int(evaluation["step"]) <= 0:
+                        continue
                     cursor.execute(
                         "INSERT INTO run_evaluations "
                         "(run_id,step,training_loss,validation_loss,learning_rate) "
@@ -107,6 +109,8 @@ def upload_benchmark(record, config_path=CONFIG_PATH, db_host_override=None):
             )
             run_id = cursor.lastrowid
             for evaluation in record.get("evaluations", []):
+                if int(evaluation["step"]) <= 0:
+                    continue
                 cursor.execute(
                     "INSERT INTO run_evaluations "
                     "(run_id,step,training_loss,validation_loss,learning_rate) "

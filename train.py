@@ -1133,6 +1133,7 @@ evaluation_sql = "\n".join(
     f"FROM benchmark_runs WHERE upload_id = {sql_string(upload_id)} "
     f"ON DUPLICATE KEY UPDATE training_loss=VALUES(training_loss), validation_loss=VALUES(validation_loss), learning_rate=VALUES(learning_rate);"
     for step, values in sorted(evaluation_history.items())
+    if step > 0
 )
 
 sql = f"""USE tiny_llm_benchmarks;
@@ -1282,6 +1283,7 @@ if args.upload:
         "evaluations": [
             {"step": step, **values}
             for step, values in sorted(evaluation_history.items())
+            if step > 0
         ],
     }
 
